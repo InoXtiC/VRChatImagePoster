@@ -45,34 +45,21 @@
 <body>
 <main>
   <h1>Poster Uploader</h1>
-  <p class="sub">Paste an image link or pick a file. It’s saved to your GitHub repo as <code>1.png</code>, <code>2.png</code> and so on.</p>
+  <p class="sub">Paste an image link or pick a file. It’s saved to your GitHub repo as the next numbered image (<code>1.png</code>, <code>2.png</code>, …).</p>
 
   <section>
-    <h2>GitHub settings</h2>
-    <div class="row">
-      <div><label for="user">Username</label><input type="text" id="user" value="InoXtiC"></div>
-      <div><label for="repo">Repository</label><input type="text" id="repo" value="VRChatImagePoster"></div>
-    </div>
-    <div class="row">
-      <div><label for="branch">Branch</label><input type="text" id="branch" value="main"></div>
-      <div><label for="folder">Folder (optional)</label><input type="text" id="folder" placeholder="leave empty for repo root"></div>
-    </div>
-    <label for="token">Access token</label>
+    <h2>Access token</h2>
+    <label for="token">GitHub token</label>
     <input type="password" id="token" autocomplete="off" placeholder="github_pat_...">
-    <div class="check"><input type="checkbox" id="remember"><label for="remember" style="margin:0;color:var(--ink)">Remember settings and token on this computer</label></div>
-    <div class="hint">Use a fine-grained token limited to this one repo with <b>Contents: Read and write</b>. Never share it.</div>
+    <div class="check"><input type="checkbox" id="remember"><label for="remember" style="margin:0;color:var(--ink)">Remember the token on this device</label></div>
   </section>
 
   <section>
     <h2>Image</h2>
-    <div class="row3">
-      <div><label for="url">Image link (direct link to the image file)</label><input type="text" id="url" placeholder="https://i.imgur.com/abc123.png"></div>
-      <div><label for="slot">Slot number</label><input type="number" id="slot" min="1" max="99" value="1"></div>
-      <div><label for="maxsize">Max size (px)</label><input type="number" id="maxsize" min="256" max="4096" value="2048"></div>
-    </div>
+    <label for="url">Image link (direct link to the image file)</label>
+    <input type="text" id="url" placeholder="https://i.imgur.com/abc123.png">
     <div class="or">or</div>
     <div class="drop" id="drop">Drop an image here or <a href="#" id="pick">choose a file</a><input type="file" id="file" accept="image/*" hidden></div>
-    <div class="check"><input type="checkbox" id="topng" checked><label for="topng" style="margin:0;color:var(--ink)">Convert to PNG and shrink to max size (recommended)</label></div>
     <img id="preview" alt="Preview of the image to upload">
     <div style="margin-top:14px;display:flex;gap:10px">
       <button id="go">Upload to GitHub</button>
@@ -88,7 +75,7 @@
   var picked = null; // File chosen by the user
 
   // ---------- saved settings ----------
-  var keys = ['user','repo','branch','folder','token'];
+  var keys = ['token'];
   try{
     if(localStorage.getItem('pu_remember')==='1'){
       $('remember').checked = true;
@@ -163,45 +150,51 @@
   }
 
   // ---------- GitHub upload ----------
+  var USER = 'InoXtiC', REPO = 'VRChatImagePoster', BRANCH = 'main', FOLDER = 'Image Downloaded', MAX_SIZE = 2048;
+
+  function apiUrl(path){
+    return 'https://api.github.com/repos/'+USER+'/'+REPO+'/contents/'+path.split('/').map(encodeURIComponent).join('/');
+  }
+
+  async function nextSlot(headers){
+    var res = await fetch(apiUrl(FOLDER)+'?ref='+encodeURIComponent(BRANCH), {headers:headers});
+    if(res.status===401) throw new Error('GitHub rejected the token (401). Check that it’s correct and not expired.');
+    if(res.status===404) return 1; // folder doesn’t exist yet
+    if(!res.ok) throw new Error('GitHub error '+res.status+' while reading the folder.');
+    var list = await res.json(), max = 0;
+    if(Array.isArray(list)) list.forEach(function(f){
+      var m = /^(\d+)\.(png|jpe?g|gif|webp)$/i.exec(f.name);
+      if(m) max = Math.max(max, parseInt(m[1],10));
+    });
+    return max+1;
+  }
+
   async function upload(){
-    var user=$('user').value.trim(), repo=$('repo').value.trim(), branch=$('branch').value.trim()||'main';
-    var folder=$('folder').value.trim().replace(/^\/+|\/+$/g,''), token=$('token').value.trim();
-    var slot=parseInt($('slot').value,10);
-    if(!user||!repo||!token) throw new Error('Fill in username, repository and access token.');
-    if(!(slot>=1)) throw new Error('Slot number must be 1 or higher.');
+    var token=$('token').value.trim();
+    if(!token) throw new Error('Paste your access token first.');
+    var headers = {'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json'};
 
     say('Getting the image…');
     var blob = await getBlob();
-    if($('topng').checked){
-      say('Converting to PNG…');
-      blob = await toPng(blob, parseInt($('maxsize').value,10)||2048);
-    }
-    var ext = $('topng').checked ? 'png' : ((blob.type.split('/')[1]||'png').replace('jpeg','jpg'));
-    var path = (folder?folder+'/':'') + slot + '.' + ext;
-    var api = 'https://api.github.com/repos/'+encodeURIComponent(user)+'/'+encodeURIComponent(repo)+'/contents/'+path.split('/').map(encodeURIComponent).join('/');
-    var headers = {'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json'};
+    say('Converting to PNG…');
+    blob = await toPng(blob, MAX_SIZE);
 
-    say('Checking if '+path+' already exists…');
-    var sha;
-    var chk = await fetch(api+'?ref='+encodeURIComponent(branch), {headers:headers});
-    if(chk.status===200){ sha = (await chk.json()).sha; }
-    else if(chk.status===401){ throw new Error('GitHub rejected the token (401). Check that it’s correct and not expired.'); }
-    else if(chk.status===404){
-      // 404 can mean the file is new OR the repo/token has no access; the PUT below will tell us which
-    } else { throw new Error('GitHub error '+chk.status+' while checking the file.'); }
+    say('Finding the next free number…');
+    var slot = await nextSlot(headers);
+    var path = FOLDER+'/'+slot+'.png';
 
     say('Uploading '+path+'…');
-    var body = {message:(sha?'Update ':'Add ')+path+' via Poster Uploader', content: await toBase64(blob), branch: branch};
-    if(sha) body.sha = sha;
-    var put = await fetch(api, {method:'PUT', headers:headers, body:JSON.stringify(body)});
+    var body = {message:'Add '+path+' via Poster Uploader', content: await toBase64(blob), branch: BRANCH};
+    var put = await fetch(apiUrl(path), {method:'PUT', headers:headers, body:JSON.stringify(body)});
     if(!put.ok){
       var detail=''; try{ detail=(await put.json()).message; }catch(e){}
-      if(put.status===404) throw new Error('GitHub says not found (404). Check the username, repo and branch, and that the token has access to this repo with Contents: Read and write.');
+      if(put.status===404) throw new Error('GitHub says not found (404). Check that the token has access to the repo with Contents: Read and write.');
       if(put.status===403) throw new Error('GitHub refused the upload (403). The token likely lacks write permission. '+detail);
+      if(put.status===422) throw new Error('That number was just taken. Try again. '+detail);
       throw new Error('Upload failed ('+put.status+'). '+detail);
     }
-    var pages = 'https://'+user.toLowerCase()+'.github.io/'+repo+'/'+path;
-    say('Done. '+(sha?'Replaced':'Added')+' '+path+'.\nGitHub Pages link (can take a minute or two to update):\n'+pages, 'ok');
+    var pages = 'https://'+USER.toLowerCase()+'.github.io/'+REPO+'/'+path.split('/').map(encodeURIComponent).join('/');
+    say('Done. Saved as '+slot+'.png\nGitHub Pages link (can take a minute or two to update):\n'+pages, 'ok');
   }
 
   $('go').addEventListener('click', async function(){
