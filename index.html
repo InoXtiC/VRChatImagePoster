@@ -53,6 +53,9 @@
     <input type="text" id="url" placeholder="https://i.imgur.com/abc123.png">
     <div class="or">or</div>
     <div class="drop" id="drop">Drop an image here or <a href="#" id="pick">choose a file</a><input type="file" id="file" accept="image/*" hidden></div>
+    <label for="msg">Commit message (optional)</label>
+    <input type="text" id="msg" autocomplete="off">
+    <div class="check"><label for="pad" style="margin:0;color:var(--ink)">Padding color. Images are fitted to 1.4 × 2.1 without cropping.</label><input type="color" id="pad" value="#ffffff"></div>
     <img id="preview" alt="Preview of the image to upload">
     <div style="margin-top:14px;display:flex;gap:10px">
       <button id="go">Upload to GitHub</button>
@@ -76,7 +79,7 @@
 <script>
 (function(){
   var $ = function(id){ return document.getElementById(id); };
-  var USER='InoXtiC', REPO='VRChatImagePoster', BRANCH='main', FOLDER='Image Downloaded', MAX_SIZE=2048;
+  var USER='InoXtiC', REPO='VRChatImagePoster', BRANCH='main', FOLDER='Image Downloaded', MAX_SIZE=2048, RATIO_W=1.4, RATIO_H=2.1;
   var picked=null;
 
   // ----- saved token -----
@@ -107,9 +110,13 @@
     return b;
   }
   async function toPng(blob){
-    var bmp=await createImageBitmap(blob), sc=Math.min(1,MAX_SIZE/Math.max(bmp.width,bmp.height));
-    var c=document.createElement('canvas'); c.width=Math.round(bmp.width*sc); c.height=Math.round(bmp.height*sc);
-    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    var bmp=await createImageBitmap(blob), T=RATIO_W/RATIO_H, cw=bmp.width, ch=bmp.height;
+    if(Math.abs(cw/ch-T)/T>0.005){ if(cw/ch>T) ch=cw/T; else cw=ch*T; } // pad to the ratio, never crop
+    var sc=Math.min(1,MAX_SIZE/Math.max(cw,ch)), W=Math.round(cw*sc), H=Math.round(ch*sc);
+    var iw=bmp.width*sc, ih=bmp.height*sc;
+    var c=document.createElement('canvas'); c.width=W; c.height=H;
+    var x=c.getContext('2d'); x.fillStyle=$('pad').value; x.fillRect(0,0,W,H);
+    x.imageSmoothingQuality='high'; x.drawImage(bmp,(W-iw)/2,(H-ih)/2,iw,ih);
     return await new Promise(function(res,rej){ c.toBlob(function(b){ b?res(b):rej(new Error('PNG conversion failed.')); },'image/png'); });
   }
   function toBase64(blob){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ res(String(r.result).split(',')[1]); }; r.onerror=function(){ rej(new Error('Could not read the image.')); }; r.readAsDataURL(blob); }); }
@@ -150,12 +157,20 @@
     await ghJson(api('/git/refs/heads/'+BRANCH),{method:'PATCH',body:JSON.stringify({sha:nc.sha})});
   }
 
+  // ----- commit message -----
+  var msgEdited=false;
+  function defaultMsg(n){ return 'Added Image '+n+' via Poster Uploader'; }
+  function syncDefaultMsg(n){ var m=$('msg'); m.placeholder=defaultMsg(n); if(!msgEdited) m.value=defaultMsg(n); }
+  $('msg').addEventListener('input',function(){ msgEdited=this.value.trim()!==''; if(!msgEdited) this.placeholder=defaultMsg(current.length+1); });
+
   // ----- gallery -----
   var current=[];
+  syncDefaultMsg(1);
   async function refresh(){
     var g=$('grid'); g.textContent='';
     try{ current=await listImages(); }catch(e){ $('count').textContent='Your images'; say(e.message,'err'); return; }
     $('count').textContent='Your images ('+current.length+')';
+    syncDefaultMsg(current.length+1);
     if(!current.length){ g.textContent='No images yet.'; return; }
     current.forEach(function(it){
       var card=document.createElement('div'); card.className='card';
@@ -193,7 +208,8 @@
     var b=await ghJson(api('/git/blobs'),{method:'POST',body:JSON.stringify({content:await toBase64(blob),encoding:'base64'})});
     var fresh=await listImages();
     var items=fresh.concat([{n:0,sha:b.sha}]);
-    await commitList(items,fresh,'Add '+items.length+'.png via Poster Uploader');
+    var custom=$('msg').value.trim(), msg=(msgEdited&&custom)?custom:defaultMsg(items.length);
+    await commitList(items,fresh,msg);
     say('Done. Saved as '+items.length+'.png ('+items.length+' images total).\nGitHub Pages can take a minute or two to show it.','ok');
   }
   $('go').addEventListener('click',async function(){
