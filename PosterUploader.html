@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poster Uploader</title>
+<style>
+  :root{
+    --bg:#f3f5f7; --panel:#ffffff; --ink:#16212b; --muted:#5d6b78; --line:#d5dce3;
+    --accent:#1f6f8b; --accent-ink:#ffffff; --ok:#1c7a43; --err:#b3261e;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#10161c; --panel:#18212a; --ink:#e6edf3; --muted:#92a1af; --line:#2c3844;
+      --accent:#4fb0cf; --accent-ink:#0b1418; --ok:#5fd18a; --err:#ff8a80; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif;padding:24px 16px 48px}
+  main{max-width:640px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 4px}
+  p.sub{margin:0 0 20px;color:var(--muted)}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+  h2{font-size:15px;margin:0 0 12px}
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+  input[type=text],input[type=password],input[type=number]{
+    width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+  input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .row3{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}
+  .check{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px;color:var(--ink)}
+  .check input{margin:0}
+  .or{text-align:center;color:var(--muted);font-size:13px;margin:12px 0 0}
+  .drop{border:1px dashed var(--line);border-radius:6px;padding:14px;text-align:center;color:var(--muted);margin-top:8px}
+  .drop.over{border-color:var(--accent);color:var(--ink)}
+  button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);padding:9px 16px;font-weight:600}
+  button.ghost{background:transparent;color:var(--accent)}
+  button:disabled{opacity:.55;cursor:default}
+  #preview{max-width:100%;max-height:260px;display:none;margin-top:12px;border:1px solid var(--line);border-radius:6px}
+  #status{margin-top:12px;font-size:14px;white-space:pre-wrap;word-break:break-word}
+  #status.ok{color:var(--ok)} #status.err{color:var(--err)}
+  .hint{font-size:13px;color:var(--muted);margin-top:6px}
+  code{background:var(--bg);padding:1px 5px;border-radius:4px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Poster Uploader</h1>
+  <p class="sub">Paste an image link or pick a file. It’s saved to your GitHub repo as <code>1.png</code>, <code>2.png</code> and so on.</p>
+
+  <section>
+    <h2>GitHub settings</h2>
+    <div class="row">
+      <div><label for="user">Username</label><input type="text" id="user" value="InoXtiC"></div>
+      <div><label for="repo">Repository</label><input type="text" id="repo" value="VRChatImagePoster"></div>
+    </div>
+    <div class="row">
+      <div><label for="branch">Branch</label><input type="text" id="branch" value="main"></div>
+      <div><label for="folder">Folder (optional)</label><input type="text" id="folder" placeholder="leave empty for repo root"></div>
+    </div>
+    <label for="token">Access token</label>
+    <input type="password" id="token" autocomplete="off" placeholder="github_pat_...">
+    <div class="check"><input type="checkbox" id="remember"><label for="remember" style="margin:0;color:var(--ink)">Remember settings and token on this computer</label></div>
+    <div class="hint">Use a fine-grained token limited to this one repo with <b>Contents: Read and write</b>. Never share it.</div>
+  </section>
+
+  <section>
+    <h2>Image</h2>
+    <div class="row3">
+      <div><label for="url">Image link (direct link to the image file)</label><input type="text" id="url" placeholder="https://i.imgur.com/abc123.png"></div>
+      <div><label for="slot">Slot number</label><input type="number" id="slot" min="1" max="99" value="1"></div>
+      <div><label for="maxsize">Max size (px)</label><input type="number" id="maxsize" min="256" max="4096" value="2048"></div>
+    </div>
+    <div class="or">or</div>
+    <div class="drop" id="drop">Drop an image here or <a href="#" id="pick">choose a file</a><input type="file" id="file" accept="image/*" hidden></div>
+    <div class="check"><input type="checkbox" id="topng" checked><label for="topng" style="margin:0;color:var(--ink)">Convert to PNG and shrink to max size (recommended)</label></div>
+    <img id="preview" alt="Preview of the image to upload">
+    <div style="margin-top:14px;display:flex;gap:10px">
+      <button id="go">Upload to GitHub</button>
+      <button id="clear" class="ghost" type="button">Clear</button>
+    </div>
+    <div id="status" role="status"></div>
+  </section>
+</main>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var picked = null; // File chosen by the user
+
+  // ---------- saved settings ----------
+  var keys = ['user','repo','branch','folder','token'];
+  try{
+    if(localStorage.getItem('pu_remember')==='1'){
+      $('remember').checked = true;
+      keys.forEach(function(k){ var v = localStorage.getItem('pu_'+k); if(v!==null) $(k).value = v; });
+    }
+  }catch(e){}
+  function saveSettings(){
+    try{
+      if($('remember').checked){
+        localStorage.setItem('pu_remember','1');
+        keys.forEach(function(k){ localStorage.setItem('pu_'+k, $(k).value); });
+      }else{
+        localStorage.removeItem('pu_remember');
+        keys.forEach(function(k){ localStorage.removeItem('pu_'+k); });
+      }
+    }catch(e){}
+  }
+
+  function say(msg, kind){ var s=$('status'); s.textContent=msg; s.className=kind||''; }
+
+  // ---------- file picking ----------
+  function setFile(f){
+    if(!f || !/^image\//.test(f.type)){ say('That file isn’t an image.','err'); return; }
+    picked = f; $('url').value = '';
+    showPreview(URL.createObjectURL(f));
+    say('Selected file: '+f.name);
+  }
+  function showPreview(src){ var p=$('preview'); p.src=src; p.style.display='block'; }
+  $('pick').addEventListener('click', function(e){ e.preventDefault(); $('file').click(); });
+  $('file').addEventListener('change', function(){ if(this.files[0]) setFile(this.files[0]); });
+  var drop = $('drop');
+  ['dragenter','dragover'].forEach(function(t){ drop.addEventListener(t, function(e){ e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave','drop'].forEach(function(t){ drop.addEventListener(t, function(e){ e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function(e){ if(e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+  $('url').addEventListener('input', function(){ if(this.value){ picked=null; $('preview').style.display='none'; } });
+  $('clear').addEventListener('click', function(){
+    picked=null; $('url').value=''; $('file').value=''; $('preview').style.display='none'; say('');
+  });
+
+  // ---------- image handling ----------
+  async function getBlob(){
+    if(picked) return picked;
+    var url = $('url').value.trim();
+    if(!url) throw new Error('Paste an image link or choose a file first.');
+    if(/^https?:\/\/(www\.)?imgur\.com\//i.test(url) && !/i\.imgur\.com/i.test(url))
+      throw new Error('That’s an Imgur page link. Right-click the image and copy the image address (it starts with https://i.imgur.com/).');
+    var res;
+    try{ res = await fetch(url, {mode:'cors'}); }
+    catch(e){ throw new Error('The browser couldn’t download that link (the site blocks it). Save the image to your computer and use “choose a file” instead.'); }
+    if(!res.ok) throw new Error('Download failed: HTTP '+res.status);
+    var b = await res.blob();
+    if(!/^image\//.test(b.type)) throw new Error('That link isn’t a direct image (got '+(b.type||'unknown type')+').');
+    return b;
+  }
+
+  async function toPng(blob, maxSize){
+    var bmp = await createImageBitmap(blob);
+    var w = bmp.width, h = bmp.height, scale = Math.min(1, maxSize/Math.max(w,h));
+    var cw = Math.round(w*scale), ch = Math.round(h*scale);
+    var c = document.createElement('canvas'); c.width=cw; c.height=ch;
+    c.getContext('2d').drawImage(bmp,0,0,cw,ch);
+    return await new Promise(function(res,rej){ c.toBlob(function(b){ b?res(b):rej(new Error('PNG conversion failed.')); },'image/png'); });
+  }
+
+  function toBase64(blob){
+    return new Promise(function(res,rej){
+      var r = new FileReader();
+      r.onload = function(){ res(String(r.result).split(',')[1]); };
+      r.onerror = function(){ rej(new Error('Could not read the image.')); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  // ---------- GitHub upload ----------
+  async function upload(){
+    var user=$('user').value.trim(), repo=$('repo').value.trim(), branch=$('branch').value.trim()||'main';
+    var folder=$('folder').value.trim().replace(/^\/+|\/+$/g,''), token=$('token').value.trim();
+    var slot=parseInt($('slot').value,10);
+    if(!user||!repo||!token) throw new Error('Fill in username, repository and access token.');
+    if(!(slot>=1)) throw new Error('Slot number must be 1 or higher.');
+
+    say('Getting the image…');
+    var blob = await getBlob();
+    if($('topng').checked){
+      say('Converting to PNG…');
+      blob = await toPng(blob, parseInt($('maxsize').value,10)||2048);
+    }
+    var ext = $('topng').checked ? 'png' : ((blob.type.split('/')[1]||'png').replace('jpeg','jpg'));
+    var path = (folder?folder+'/':'') + slot + '.' + ext;
+    var api = 'https://api.github.com/repos/'+encodeURIComponent(user)+'/'+encodeURIComponent(repo)+'/contents/'+path.split('/').map(encodeURIComponent).join('/');
+    var headers = {'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json'};
+
+    say('Checking if '+path+' already exists…');
+    var sha;
+    var chk = await fetch(api+'?ref='+encodeURIComponent(branch), {headers:headers});
+    if(chk.status===200){ sha = (await chk.json()).sha; }
+    else if(chk.status===401){ throw new Error('GitHub rejected the token (401). Check that it’s correct and not expired.'); }
+    else if(chk.status===404){
+      // 404 can mean the file is new OR the repo/token has no access; the PUT below will tell us which
+    } else { throw new Error('GitHub error '+chk.status+' while checking the file.'); }
+
+    say('Uploading '+path+'…');
+    var body = {message:(sha?'Update ':'Add ')+path+' via Poster Uploader', content: await toBase64(blob), branch: branch};
+    if(sha) body.sha = sha;
+    var put = await fetch(api, {method:'PUT', headers:headers, body:JSON.stringify(body)});
+    if(!put.ok){
+      var detail=''; try{ detail=(await put.json()).message; }catch(e){}
+      if(put.status===404) throw new Error('GitHub says not found (404). Check the username, repo and branch, and that the token has access to this repo with Contents: Read and write.');
+      if(put.status===403) throw new Error('GitHub refused the upload (403). The token likely lacks write permission. '+detail);
+      throw new Error('Upload failed ('+put.status+'). '+detail);
+    }
+    var pages = 'https://'+user.toLowerCase()+'.github.io/'+repo+'/'+path;
+    say('Done. '+(sha?'Replaced':'Added')+' '+path+'.\nGitHub Pages link (can take a minute or two to update):\n'+pages, 'ok');
+  }
+
+  $('go').addEventListener('click', async function(){
+    var btn=$('go'); btn.disabled=true; saveSettings();
+    try{ await upload(); }
+    catch(e){ say(e.message||String(e),'err'); }
+    btn.disabled=false;
+  });
+})();
+</script>
+</body>
+</html>
