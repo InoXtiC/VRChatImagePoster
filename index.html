@@ -89,7 +89,7 @@
 <body>
 <canvas id="space"></canvas>
 <div id="bar"><div class="brand"><span class="dot"></span>POSTER UPLOADER</div><div id="count">AWAITING TOKEN</div></div>
-<div id="holeText">CTRL + V ANYWHERE TO UPLOAD<br>INCLUDE VALID LINKS<br><a href="#" id="pick">or choose a file</a></div>
+<div id="holeText">CTRL + V ANYWHERE TO UPLOAD<br>INCLUDE VALID LINKS<br><a href="#" id="pick">or choose files</a></div>
 
 <main id="wrap">
   <div id="status" role="status"></div>
@@ -126,7 +126,7 @@
   </div>
 </div>
 
-<input type="hidden" id="url"><input type="file" id="file" accept="image/*" hidden>
+<input type="hidden" id="url"><input type="file" id="file" accept="image/*" multiple hidden>
 <div id="disc" aria-hidden="true"></div>
 
 <script>
@@ -306,13 +306,13 @@
 
   // images + comments + count, sorted by number
   async function listImages(){
-    var r=await gh(api('/contents/'+enc(FOLDER)+'?ref='+BRANCH)), out=[]; out.hasCount=false; out.hasComments=false; out.hasDates=false; out.hasLinks=false; out.hasQr=false; out.countTxt=null;
+    var r=await gh(api('/contents/'+enc(FOLDER)+'?ref='+BRANCH)), out=[]; out.hasCount=false; out.hasComments=false; out.hasDates=false; out.hasLinks=false; out.hasQr=false; out.hasPoster=false; out.countTxt=null;
     if(r.status===404) return out;
     if(!r.ok) throw new Error('GitHub error '+r.status+' while reading the folder.');
     var list=await r.json();
     list.forEach(function(f){
       var m=/^(\d+)\.png$/i.exec(f.name); if(m) out.push({n:parseInt(m[1],10),sha:f.sha,url:f.download_url,comment:'',link:'',date:''});
-      if(f.name==='count.txt') out.hasCount=true; if(f.name==='comments.txt') out.hasComments=true; if(f.name==='dates.txt') out.hasDates=true; if(f.name==='links.txt') out.hasLinks=true; if(f.name==='qr.png') out.hasQr=true; });
+      if(f.name==='count.txt') out.hasCount=true; if(f.name==='comments.txt') out.hasComments=true; if(f.name==='dates.txt') out.hasDates=true; if(f.name==='links.txt') out.hasLinks=true; if(f.name==='qr.png') out.hasQr=true; if(f.name==='poster.txt') out.hasPoster=true; });
     out.sort(function(a,b){ return a.n-b.n; });
     if(out.hasCount) out.countTxt=((await readText(FOLDER+'/count.txt'))||'').trim();
     if(out.hasComments){ var lines=((await readText(FOLDER+'/comments.txt'))||'').split('\n'); out.forEach(function(it){ it.comment=(lines[it.n-1]||'').replace(/\\n/g,'\n'); }); }
@@ -329,6 +329,7 @@
     entries.push({path:FOLDER+'/count.txt',mode:'100644',type:'blob',content:String(m)});
     entries.push({path:FOLDER+'/comments.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return (it.comment||'').replace(/\r?\n/g,'\\n'); }).join('\n')});
     entries.push({path:FOLDER+'/dates.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return it.date||''; }).join('\n')});
+    entries.push({path:FOLDER+'/poster.txt',mode:'100644',type:'blob',content:m+'\n'+finalItems.map(function(it){ return (it.comment||'').replace(/\r?\n/g,'\\n').replace(/\t/g,' ')+'\t'+(it.link||'').replace(/\s/g,''); }).join('\n')});
     entries.push({path:FOLDER+'/links.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return (it.link||'').replace(/\s/g,''); }).join('\n')});
     if(finalItems.some(function(it){ return it.link; })){
       var qb=await ghJson(api('/git/blobs'),{method:'POST',body:JSON.stringify({content:await toBase64(await atlasBlob(finalItems)),encoding:'base64'})});
@@ -400,7 +401,7 @@
       items=list; render();
       var miss=list.filter(function(it){ return !it.date; });
       if(miss.length&&!busy){ await backfillDates(miss); render(); }
-      var bad=list.some(function(it,i){ return it.n!==i+1; })||list.countTxt!==String(list.length)||!list.hasComments||!list.hasDates||!list.hasLinks||(list.some(function(it){ return it.link; })&&!list.hasQr)||list.some(function(it){ return !it.date; });
+      var bad=list.some(function(it,i){ return it.n!==i+1; })||list.countTxt!==String(list.length)||!list.hasComments||!list.hasDates||!list.hasLinks||!list.hasPoster||(list.some(function(it){ return it.link; })&&!list.hasQr)||list.some(function(it){ return !it.date; });
       if(bad&&!busy&&Date.now()>fixBlock){
         busy=true;
         try{ await commitList(list,list,'Renumber and update count'); items=await listImages(); render(); }
@@ -451,29 +452,48 @@
 
   // ---------- upload / delete ----------
   $('pick').addEventListener('click',function(e){ e.preventDefault(); $('file').click(); });
-  $('file').addEventListener('change',function(){ if(this.files[0]) fileChosen(this.files[0],null,null); this.value=''; });
-  function fileChosen(f,x,y){ if(!/^image\//.test(f.type)){ say('That file isn’t an image.','err'); return; } picked=f; $('url').value=''; startUpload(x,y); }
-  async function startUpload(x,y){
-    if(busy) return;
-    if(!tokenEl.value.trim()){ setPanel(true); say('Enter your access token first.','err'); return; }
-    saveToken(); busy=true;
-    try{ await upload(x,y); }catch(e){ say(e.message||String(e),'err'); if(sp) sp.fail=true; }
-    linkMode=false; $('url').value=''; busy=false; refresh();
+  $('file').addEventListener('change',function(){ if(this.files.length) enqueueFiles(this.files,null,null); this.value=''; });
+
+  // ---------- upload queue: add files or links at any time (also several at once); they upload one after another ----------
+  var queue=[], qRunning=false, qTotal=0, qDone=0, qFail=0, qTag='';
+  function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
+  function enqueue(job){ queue.push(job); qTotal++; runQueue(); }
+  function enqueueFiles(files,x,y){
+    var ok=0, bad=0;
+    Array.prototype.forEach.call(files,function(f){ if(/^image\//.test(f.type)){ ok++; enqueue({file:f,x:x,y:y}); } else bad++; });
+    if(bad) say(bad+(bad===1?' file isn’t an image':' files aren’t images')+(ok?' and '+(bad===1?'was':'were')+' skipped.':'.'),'err');
+  }
+  function enqueueUrls(urls,x,y){ urls.forEach(function(u){ enqueue({url:u,x:x,y:y}); }); }
+  async function runQueue(){
+    if(qRunning) return;
+    if(!tokenEl.value.trim()){ queue=[]; qTotal=qDone=qFail=0; setPanel(true); say('Enter your access token first.','err'); return; }
+    qRunning=true; saveToken();
+    while(queue.length){
+      while(busy||refreshing) await sleep(300);          // wait for a delete, a save or a background fix to finish
+      var job=queue.shift(); qDone++; qTag=qTotal>1?'['+qDone+'/'+qTotal+'] ':'';
+      busy=true; picked=job.file||null; $('url').value=job.url||'';
+      try{ await upload(job.x,job.y); }catch(e){ qFail++; say(qTag+(e.message||String(e)),'err'); if(sp) sp.fail=true; }
+      linkMode=false; $('url').value=''; picked=null; busy=false;
+      if(queue.length) await sleep(700);
+    }
+    var total=qTotal, fail=qFail; qRunning=false; qTotal=qDone=qFail=0; qTag='';
+    if(total>1) say((total-fail)+' of '+total+' uploaded'+(fail?'. '+fail+' failed.':'.'),fail?'err':'ok');
+    refresh();
   }
   async function upload(x,y){
-    linkMode=!!$('url').value.trim(); say('Getting the image…'); var raw=await getBlob(); picked=null;
+    linkMode=!!$('url').value.trim(); say(qTag+'Getting the image…'); var raw=await getBlob(); picked=null;
     var bmp=await createImageBitmap(raw);
     if(x==null){ x=mouseOn?mx:cx; y=mouseOn?my:innerHeight*0.9; }
     startSprite(bmp,x,y,'up'); prog(0.12);
-    say('Converting to PNG…'); var blob=await toPng(raw); prog(0.3);
-    say('Uploading…');
+    say(qTag+'Converting to PNG…'); var blob=await toPng(raw); prog(0.3);
+    say(qTag+'Uploading…');
     var b=await ghJson(api('/git/blobs'),{method:'POST',body:JSON.stringify({content:await toBase64(blob),encoding:'base64'})}); prog(0.55);
     var fresh=await listImages(); prog(0.7);
     var all=fresh.concat([{n:0,sha:b.sha,comment:'',link:'',date:new Date().toISOString()}]);
     await commitList(all,fresh,'Added Image '+all.length+' via Poster Uploader');
-    finishSprite(); say('Feeding the black hole…');
+    finishSprite(); say(qTag+'Feeding the black hole…');
     await consumed(); pulse('up');
-    say('Uploaded as image #'+all.length+'. Click its picture to add a comment.','ok');
+    say(qTag+'Uploaded as image #'+all.length+'. Click its picture to add a comment.','ok');
   }
   async function removeMany(refs){
     if(busy||!refs.length) return;
@@ -504,17 +524,17 @@
   window.addEventListener('dragenter',onDrag); window.addEventListener('dragover',onDrag);
   window.addEventListener('drop',function(e){
     e.preventDefault(); dragOver=false; var dt=e.dataTransfer; if(!dt||modalOpen()) return;
-    if(dt.files&&dt.files[0]){ fileChosen(dt.files[0],e.clientX,e.clientY); return; }
-    var u=((dt.getData('text/uri-list')||dt.getData('text/plain')||'').split('\n').filter(function(l){ return l&&l[0]!=='#'; })[0]||'').trim();
-    if(/^https?:\/\/\S+$/i.test(u)){ $('url').value=u; startUpload(e.clientX,e.clientY); }
+    if(dt.files&&dt.files.length){ enqueueFiles(dt.files,e.clientX,e.clientY); return; }
+    var us=(dt.getData('text/uri-list')||dt.getData('text/plain')||'').split(/\s+/).filter(function(l){ return /^https?:\/\/\S+$/i.test(l); });
+    if(us.length) enqueueUrls(us,e.clientX,e.clientY);
   });
   window.addEventListener('paste',function(e){
     var cd=e.clipboardData; if(!cd||modalOpen()) return;
-    var t=e.target, inText=t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'), f=null;
-    if(cd.files) for(var i=0;i<cd.files.length;i++) if(/^image\//.test(cd.files[i].type)) f=cd.files[i];
-    var txt=(cd.getData('text')||'').trim(), isUrl=/^https?:\/\/\S+$/i.test(txt);
-    if(f&&!inText){ e.preventDefault(); fileChosen(f,null,null); return; }
-    if(isUrl&&(!inText||t.id==='token')){ e.preventDefault(); $('url').value=txt; startUpload(null,null); return; }
+    var t=e.target, inText=t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'), fs=[];
+    if(cd.files) for(var i=0;i<cd.files.length;i++) if(/^image\//.test(cd.files[i].type)) fs.push(cd.files[i]);
+    var txt=(cd.getData('text')||'').trim(), parts=txt?txt.split(/\s+/):[], isUrl=parts.length>0&&parts.every(function(u){ return /^https?:\/\/\S+$/i.test(u); });
+    if(fs.length&&!inText){ e.preventDefault(); enqueueFiles(fs,null,null); return; }
+    if(isUrl&&(!inText||t.id==='token')){ e.preventDefault(); enqueueUrls(parts,null,null); return; }
     if(!inText&&txt){ e.preventDefault(); say('That doesn’t look like an image link. Copy a direct image link (starting with http) and press Ctrl + V.','err'); }
   });
 
