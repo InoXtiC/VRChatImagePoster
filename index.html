@@ -43,6 +43,7 @@
   .lk{display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--mut)}
   .lk canvas{width:56px;height:56px;display:block;image-rendering:pixelated;border:1px solid rgba(92,240,255,.4);background:#fff;transition:transform .2s,box-shadow .2s}
   .lk canvas:hover{transform:scale(1.14);box-shadow:0 0 20px rgba(92,240,255,.75)}
+  .trow[draggable=true]{cursor:grab}.trow.dragging{opacity:.35}.trow.above{box-shadow:inset 0 3px 0 #5cf0ff}.trow.below{box-shadow:inset 0 -3px 0 #5cf0ff}
   #mqr{display:none;width:110px;height:110px;margin-top:10px;image-rendering:pixelated;border:1px solid rgba(92,240,255,.4);background:#fff}
   .dt{text-align:center;font-size:12px;color:var(--mut);line-height:1.5;padding:0 6px}.dt b{display:block;color:var(--ink);font-weight:600}
   .dl{display:flex;justify-content:center}
@@ -121,7 +122,8 @@
       <input type="text" id="mlink" maxlength="200" placeholder="https://..." autocomplete="off" spellcheck="false">
       <canvas id="mqr" width="1" height="1"></canvas>
       <div id="mlinkhint" class="hint">Leave empty for no QR code.</div>
-      <div class="btns"><button id="msave" type="button">SAVE</button><button id="mclose" class="ghost" type="button">CLOSE</button></div>
+      <div class="btns"><button id="msave" type="button">SAVE</button><button id="mrep" class="ghost" type="button" title="Upload a new picture for this number; position, comment and link stay">REPLACE IMAGE</button><button id="mclose" class="ghost" type="button">CLOSE</button></div>
+      <input type="file" id="mfile" accept="image/*" hidden>
     </div>
   </div>
 </div>
@@ -324,7 +326,7 @@
   // One commit: images become 1..m in order, extra files go, count.txt, comments.txt, dates.txt, links.txt and qr.png are rewritten.
   async function commitList(finalItems,existing,message){
     var m=finalItems.length, entries=[];
-    finalItems.forEach(function(it,i){ if(it.n!==i+1) entries.push({path:FOLDER+'/'+(i+1)+'.png',mode:'100644',type:'blob',sha:it.sha}); });
+    finalItems.forEach(function(it,i){ if(it.n!==i+1||it.changed) entries.push({path:FOLDER+'/'+(i+1)+'.png',mode:'100644',type:'blob',sha:it.sha}); });
     existing.forEach(function(e){ if(e.n>m) entries.push({path:FOLDER+'/'+e.n+'.png',mode:'100644',type:'blob',sha:null}); });
     entries.push({path:FOLDER+'/count.txt',mode:'100644',type:'blob',content:String(m)});
     entries.push({path:FOLDER+'/comments.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return (it.comment||'').replace(/\r?\n/g,'\\n'); }).join('\n')});
@@ -364,6 +366,9 @@
     items.forEach(function(it,i){
       var row=mk('div','trow body'+(seen[it.sha]?'':' enter')); row.style.animationDelay=(firstRender?i*60:0)+'ms';
       var im=mk('div','im'), img=new Image(); img.src=it.url+'?v='+it.sha; img.alt='Image '+it.n; img.title='Click to enlarge and edit the comment';
+      img.draggable=false; row.draggable=true; row.title='Drag to change the position';
+      row.addEventListener('dragstart',function(e){ if(busy||modalOpen()){ e.preventDefault(); return; } rowDrag=i; row.classList.add('dragging'); e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('application/x-poster-row',String(i)); });
+      row.addEventListener('dragend',endRowDrag);
       im.appendChild(img); im.addEventListener('click',function(){ openModal(it); });
       var cm=mk('div','cm'+(it.comment?'':' def'),it.comment||('Image '+it.n)); cm.addEventListener('click',function(){ openModal(it); });
       var dl=mk('div','dl'), b=mk('button','trash'); b.innerHTML=TRASH; b.setAttribute('aria-label','Delete image '+it.n);
@@ -519,8 +524,58 @@
     busy=false; refresh();
   }
 
+  // ---------- drag a row to change the order ----------
+  var rowDrag=-1;
+  function dropIndex(y){ for(var i=0;i<rowRefs.length;i++){ var r=rowRefs[i].row.getBoundingClientRect(); if(y<r.top+r.height/2) return i; } return rowRefs.length; }
+  function clearDrop(){ rowRefs.forEach(function(r){ r.row.classList.remove('above','below'); }); }
+  function endRowDrag(){ rowDrag=-1; clearDrop(); rowRefs.forEach(function(r){ r.row.classList.remove('dragging'); }); }
+  $('rows').addEventListener('dragover',function(e){
+    if(rowDrag<0) return; e.preventDefault(); e.dataTransfer.dropEffect='move';
+    clearDrop(); var d=dropIndex(e.clientY);
+    if(d<rowRefs.length) rowRefs[d].row.classList.add('above'); else if(rowRefs.length) rowRefs[rowRefs.length-1].row.classList.add('below');
+  });
+  $('rows').addEventListener('drop',function(e){
+    if(rowDrag<0) return; e.preventDefault(); var from=rowDrag, to=dropIndex(e.clientY); endRowDrag(); moveItem(from,to);
+  });
+  async function moveItem(from,to){
+    if(busy||from<0||from>=items.length) return;
+    if(to>from) to--;                                   // 'to' counted the dragged row itself
+    if(to===from) return;
+    if(!tokenEl.value.trim()){ setPanel(true); say('Enter your access token first.','err'); return; }
+    var moved=items[from]; busy=true; saveToken();
+    try{
+      say('Moving image #'+moved.n+' to position '+(to+1)+'…');
+      var fresh=await listImages(); var idx=-1;
+      fresh.forEach(function(x,k){ if(x.n===moved.n&&x.sha===moved.sha) idx=k; });
+      if(idx<0) throw new Error('The images changed meanwhile. Try again.');
+      var it=fresh.splice(idx,1)[0]; fresh.splice(to,0,it);
+      await commitList(fresh,fresh,'Moved Image '+moved.n+' to position '+(to+1)); pulse('up');
+      say('Moved image #'+moved.n+' to position '+(to+1)+'. Comments and links moved with it.','ok');
+    }catch(e){ say(e.message||String(e),'err'); }
+    busy=false; refresh();
+  }
+
+  // ---------- replace the picture of one number ----------
+  $('mrep').addEventListener('click',function(){ if(modalItem) $('mfile').click(); });
+  $('mfile').addEventListener('change',async function(){
+    var f=this.files[0], it=modalItem; this.value=''; if(!f||!it||busy) return;
+    if(!/^image\//.test(f.type)){ var h=$('mlinkhint'); h.textContent='That file isn’t an image.'; h.className='hint err'; return; }
+    if(!tokenEl.value.trim()){ closeModal(); setPanel(true); say('Enter your access token first.','err'); return; }
+    closeModal(); busy=true; saveToken();
+    try{
+      say('Converting to PNG…'); var blob=await toPng(f);
+      say('Uploading…'); var b=await ghJson(api('/git/blobs'),{method:'POST',body:JSON.stringify({content:await toBase64(blob),encoding:'base64'})});
+      var fresh=await listImages(); var t=fresh.filter(function(x){ return x.n===it.n&&x.sha===it.sha; })[0];
+      if(!t) throw new Error('The images changed meanwhile. Try again.');
+      t.sha=b.sha; t.changed=true;
+      await commitList(fresh,fresh,'Replaced Image '+t.n+' via Poster Uploader'); pulse('up');
+      say('Replaced image #'+t.n+'. Its position, comment and link are kept.','ok');
+    }catch(e){ say(e.message||String(e),'err'); }
+    busy=false; refresh();
+  });
+
   // ---------- drop / paste ----------
-  function onDrag(e){ e.preventDefault(); dragOver=true; dragX=e.clientX; dragY=e.clientY; clearTimeout(dragT); dragT=setTimeout(function(){ dragOver=false; },250); }
+  function onDrag(e){ e.preventDefault(); if(rowDrag>=0) return; dragOver=true; dragX=e.clientX; dragY=e.clientY; clearTimeout(dragT); dragT=setTimeout(function(){ dragOver=false; },250); }
   window.addEventListener('dragenter',onDrag); window.addEventListener('dragover',onDrag);
   window.addEventListener('drop',function(e){
     e.preventDefault(); dragOver=false; var dt=e.dataTransfer; if(!dt||modalOpen()) return;
