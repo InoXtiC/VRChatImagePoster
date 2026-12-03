@@ -1,2 +1,2 @@
 1
-	
+Patch Notes	https://inoxtic.github.io/VRChatImagePoster/
