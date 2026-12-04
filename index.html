@@ -85,6 +85,27 @@
     box-shadow:0 0 22px rgba(92,240,255,.35),inset 0 0 20px rgba(92,240,255,.3),inset 0 0 2px rgba(255,255,255,.6);
     backdrop-filter:saturate(1.5) brightness(1.1);-webkit-backdrop-filter:saturate(1.5) brightness(1.1)}
   @media (max-width:700px){.thead{letter-spacing:.08em;font-size:9px}.trow{grid-template-columns:50px 64px 1fr 56px 80px 50px}.lk canvas{width:40px;height:40px}.dt{font-size:10px}.no{flex-direction:column;gap:6px}.im img{width:44px;height:66px}.im img{width:48px;height:72px}.mbox{flex-direction:column;align-items:center}#mimg{max-width:80vw;max-height:40vh}#holeText{font-size:9px}}
+  #inbox{margin-top:28px;border:1px solid rgba(92,240,255,.3);background:linear-gradient(160deg,rgba(14,28,52,.62),rgba(6,10,24,.74));backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 0 40px rgba(40,140,255,.16)}
+  #inbox .ihead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 18px;border-bottom:1px solid rgba(92,240,255,.3);background:rgba(92,240,255,.05);font-size:11px;letter-spacing:.26em;color:var(--mut)}
+  #inbox .ihead b{color:var(--cy);margin-left:8px}
+  #inbox .ihead button{padding:9px 12px}
+  #isetup{padding:16px 18px;border-bottom:1px solid rgba(92,240,255,.2)}
+  #isetup .hint{margin-top:8px}
+  #isetup a{color:var(--cy)}
+  #iurl{display:flex;gap:8px;align-items:center;margin-top:12px;word-break:break-all;color:var(--ok);font-size:12px}
+  .sub{display:grid;grid-template-columns:96px 1fr auto;gap:16px;align-items:start;padding:14px 18px;border-bottom:1px solid rgba(92,240,255,.12)}
+  .sub img{width:96px;height:144px;object-fit:contain;background:#000;border:1px solid rgba(92,240,255,.35);cursor:zoom-in;display:block}
+  .sub .sc{white-space:pre-wrap;word-break:break-word;user-select:text}
+  .sub .sc.def{color:var(--mut)}
+  .sub .sl{margin-top:8px;word-break:break-all;font-size:13px;user-select:text}
+  .sub .sl a{color:var(--cy)}
+  .sub .sl.none{color:var(--mut)}
+  .sub .sm{margin-top:8px;font-size:11px;letter-spacing:.12em;color:var(--mut)}
+  .sub .sb{display:flex;flex-direction:column;gap:8px;min-width:110px}
+  .sub .sb button{padding:10px 12px}
+  #ilist .empty{padding:22px 18px;color:var(--mut);font-size:13px;letter-spacing:.08em}
+  #inbox.hide,#isetup.hide{display:none}
+  @media (max-width:700px){.sub{grid-template-columns:72px 1fr}.sub img{width:72px;height:108px}.sub .sb{grid-column:1/-1;flex-direction:row}}
 </style>
 </head>
 <body>
@@ -98,6 +119,18 @@
   <section id="tbl">
     <div class="trow thead"><div class="hno"><input type="checkbox" id="selall" aria-label="Select all images"><span>NO.</span></div><div>IMAGE</div><div>COMMENT</div><div>LINK</div><div>ADDED</div><div>DELETE</div></div>
     <div id="rows"></div>
+  </section>
+
+  <section id="inbox" class="hide">
+    <div class="ihead"><span>PUBLIC SUBMISSIONS <b id="icount">0</b></span><span><button id="irefresh" class="ghost" type="button">REFRESH</button> <button id="isetupbtn" class="ghost" type="button">SETUP</button></span></div>
+    <div id="isetup" class="hide">
+      <label for="iclient" style="margin-top:0">IMGUR CLIENT ID</label>
+      <input type="text" id="iclient" autocomplete="off" spellcheck="false" placeholder="e.g. 1a2b3c4d5e6f7g8">
+      <div class="hint">Get one for free at <a href="https://api.imgur.com/oauth2/addclient" target="_blank" rel="noopener">api.imgur.com/oauth2/addclient</a> (choose “OAuth 2 authorization without a callback URL”; you only need the Client ID). Then press the button: it creates a hidden Imgur album that collects the submissions and publishes the public page to your repo.</div>
+      <div class="btns" style="margin-top:12px"><button id="isetupgo" type="button">CREATE INBOX + PUBLISH PUBLIC PAGE</button></div>
+      <div id="iurl" class="hide"></div>
+    </div>
+    <div id="ilist"></div>
   </section>
 </main>
 
@@ -413,6 +446,7 @@
         catch(e){ fixBlock=Date.now()+600000; say(e.message||String(e),'err'); }
         busy=false;
       }
+      inboxInit();
       return true;
     } finally { refreshing=false; }
   }
@@ -523,6 +557,146 @@
     }catch(e){ refs.forEach(function(r){ r.row.classList.remove('dissolve'); }); say(e.message||String(e),'err'); if(sp) sp.fail=true; }
     busy=false; refresh();
   }
+
+  // ---------- public submissions: Imgur inbox ----------
+  // Public visitors upload to a hidden Imgur album (page: submit.html). Here you review them; only you (token) can publish.
+  var SUBMIT_PAGE="<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Submit an image<\/title>\n<style>\n  :root{--cy:#5cf0ff;--ink:#dff6ff;--mut:#7fa3b8;--err:#ff6b8a;--ok:#6dffb0}\n  *{box-sizing:border-box}\n  html,body{margin:0;min-height:100%}\n  body{background:radial-gradient(1200px 700px at 50% -10%,#10305a 0%,#07101f 55%,#04080f 100%);color:var(--ink);font:15px/1.5 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;padding:28px 16px 60px}\n  main{max-width:560px;margin:0 auto}\n  h1{font-size:15px;letter-spacing:.28em;font-weight:600;color:var(--cy);margin:0 0 6px;text-transform:uppercase}\n  .sub{color:var(--mut);margin:0 0 22px}\n  .card{border:1px solid rgba(92,240,255,.3);background:linear-gradient(160deg,rgba(14,28,52,.7),rgba(6,10,24,.8));padding:20px;box-shadow:0 0 40px rgba(40,140,255,.16)}\n  #drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:180px;border:1px dashed rgba(92,240,255,.5);background:rgba(2,8,20,.5);text-align:center;color:var(--mut);padding:14px;cursor:pointer;transition:border-color .2s,box-shadow .2s}\n  #drop.over{border-color:var(--cy);box-shadow:0 0 24px rgba(92,240,255,.35)}\n  #prev{display:none;max-width:100%;max-height:300px;object-fit:contain}\n  #drop a{color:var(--cy);text-decoration:underline}\n  label{display:block;font-size:11px;letter-spacing:.2em;color:var(--mut);margin:16px 0 6px;text-transform:uppercase}\n  input[type=text],textarea{width:100%;padding:10px 11px;color:var(--ink);font:inherit;background:rgba(2,8,20,.75);border:1px solid rgba(92,240,255,.28);outline:none}\n  input[type=text]:focus,textarea:focus{border-color:var(--cy);box-shadow:0 0 14px rgba(92,240,255,.3)}\n  textarea{min-height:110px;resize:vertical}\n  .cnt{font-size:11px;color:var(--mut);text-align:right;margin-top:3px}\n  .check{display:flex;gap:10px;align-items:flex-start;letter-spacing:0;text-transform:none;font-size:13px;color:var(--ink);margin-top:18px}\n  .check input{margin-top:4px}\n  button{margin-top:20px;width:100%;font:600 13px/1 inherit;letter-spacing:.2em;color:#021018;background:linear-gradient(135deg,#5cf0ff,#4a9bff);border:0;padding:15px;cursor:pointer;text-transform:uppercase}\n  button:disabled{opacity:.5;cursor:default}\n  #msg{margin-top:14px;min-height:20px;font-size:14px}\n  #msg.err{color:var(--err)} #msg.ok{color:var(--ok)}\n  .hide{display:none!important}\n  .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}\n  .note{font-size:12px;color:var(--mut);margin-top:16px}\n<\/style>\n<\/head>\n<body>\n<main>\n  <h1>Submit an image<\/h1>\n  <p class=\"sub\">Your picture is reviewed first. It only appears in the world if it is approved.<\/p>\n  <div id=\"closed\" class=\"card hide\">Submissions are not available right now. Please try again later.<\/div>\n  <form id=\"f\" class=\"card hide\" autocomplete=\"off\">\n    <div id=\"drop\"><img id=\"prev\" alt=\"\"><span id=\"hint\">Drop an image here, paste it, or <a id=\"pick\">choose a file<\/a><\/span><\/div>\n    <input type=\"file\" id=\"file\" accept=\"image/*\" hidden>\n\n    <label for=\"comment\">Comment (optional)<\/label>\n    <textarea id=\"comment\" maxlength=\"500\" placeholder=\"Shown under the picture in the world\"><\/textarea>\n    <div class=\"cnt\"><span id=\"n\">0<\/span> / 500<\/div>\n\n    <label for=\"link\">Link (optional)<\/label>\n    <input type=\"text\" id=\"link\" maxlength=\"200\" placeholder=\"https://...\" spellcheck=\"false\">\n    <div class=\"note\">If you add a link, it becomes a QR code on the poster that people can scan or copy.<\/div>\n\n    <input type=\"text\" id=\"website\" class=\"hp\" tabindex=\"-1\" autocomplete=\"off\" aria-hidden=\"true\">\n\n    <label class=\"check\"><input type=\"checkbox\" id=\"agree\"><span>This image is mine or I have permission to share it. It is not adult, hateful or illegal, and it may be shown publicly in the world.<\/span><\/label>\n\n    <button id=\"go\" type=\"submit\">Send for review<\/button>\n    <div id=\"msg\" role=\"status\"><\/div>\n  <\/form>\n<\/main>\n<script>\n(function(){\n  var $=function(id){ return document.getElementById(id); };\n  var cfg=null, picked=null, busy=false;\n  var MAX_SIDE=2048, MAX_INPUT=30*1024*1024, MAX_UPLOAD=9.5*1024*1024;\n\n  function msg(t,k){ var m=$('msg'); m.textContent=t||''; m.className=k||''; }\n\n  fetch('submit-config.json',{cache:'no-store'}).then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(c){\n    if(!c||!c.clientId||!c.albumHash) throw 0; cfg=c; $('f').classList.remove('hide');\n  }).catch(function(){ $('closed').classList.remove('hide'); });\n\n  // ----- picking an image -----\n  function setFile(f){\n    if(!f) return;\n    if(!/^image\\//.test(f.type)){ msg('That file is not an image.','err'); return; }\n    if(f.size>MAX_INPUT){ msg('That image is too large (30 MB max).','err'); return; }\n    picked=f; msg('');\n    var p=$('prev'); if(p.dataset.u) URL.revokeObjectURL(p.dataset.u);\n    p.dataset.u=URL.createObjectURL(f); p.src=p.dataset.u; p.style.display='block'; $('hint').textContent='Click to choose a different image';\n  }\n  $('drop').addEventListener('click',function(){ $('file').click(); });\n  $('file').addEventListener('change',function(){ setFile(this.files[0]); this.value=''; });\n  ['dragenter','dragover'].forEach(function(t){ $('drop').addEventListener(t,function(e){ e.preventDefault(); $('drop').classList.add('over'); }); });\n  ['dragleave','drop'].forEach(function(t){ $('drop').addEventListener(t,function(e){ e.preventDefault(); $('drop').classList.remove('over'); }); });\n  $('drop').addEventListener('drop',function(e){ var f=e.dataTransfer.files&&e.dataTransfer.files[0]; setFile(f); });\n  document.addEventListener('paste',function(e){ var fs=e.clipboardData&&e.clipboardData.files; if(fs&&fs[0]&&/^image\\//.test(fs[0].type)) setFile(fs[0]); });\n  $('comment').addEventListener('input',function(){ $('n').textContent=this.value.length; });\n\n  // ----- re-encode the picture: smaller, no hidden metadata, no transparency surprises -----\n  async function prepare(file){\n    var bmp; try{ bmp=await createImageBitmap(file,{imageOrientation:'from-image'}); }catch(e){ bmp=await createImageBitmap(file); }\n    var sc=Math.min(1,MAX_SIDE/Math.max(bmp.width,bmp.height)), w=Math.max(1,Math.round(bmp.width*sc)), h=Math.max(1,Math.round(bmp.height*sc));\n    var c=document.createElement('canvas'); c.width=w; c.height=h; var g=c.getContext('2d');\n    g.fillStyle='#fff'; g.fillRect(0,0,w,h); g.imageSmoothingQuality='high'; g.drawImage(bmp,0,0,w,h);\n    var q=0.92, blob;\n    do{ blob=await new Promise(function(res){ c.toBlob(res,'image/jpeg',q); }); q-=0.1; } while(blob&&blob.size>MAX_UPLOAD&&q>0.3);\n    if(!blob) throw new Error('Could not process that image.');\n    return blob;\n  }\n\n  // ----- gentle limit: 1 per minute, 5 per hour from this browser (the real protection is that you approve everything) -----\n  function throttle(){\n    var now=Date.now(), a=[]; try{ a=JSON.parse(localStorage.getItem('ps_times')||'[]').filter(function(t){ return now-t<3600000; }); }catch(e){}\n    if(a.length&&now-a[a.length-1]<60000) return 'Please wait a minute before sending another one.';\n    if(a.length>=5) return 'You have sent a few already. Please try again later.';\n    return '';\n  }\n  function remember(){ var now=Date.now(), a=[]; try{ a=JSON.parse(localStorage.getItem('ps_times')||'[]').filter(function(t){ return now-t<3600000; }); a.push(now); localStorage.setItem('ps_times',JSON.stringify(a)); }catch(e){} }\n\n  $('f').addEventListener('submit',async function(e){\n    e.preventDefault(); if(busy||!cfg) return;\n    if($('website').value){ msg('Thanks! Your image was sent for review.','ok'); return; }     // hidden field: only bots fill it\n    if(!picked){ msg('Choose an image first.','err'); return; }\n    if(!$('agree').checked){ msg('Please tick the box to confirm.','err'); return; }\n    var comment=$('comment').value.trim(), link=$('link').value.trim();\n    if(link&&!/^https?:\\/\\/\\S+$/i.test(link)){ msg('The link must start with http:// or https:// and have no spaces.','err'); return; }\n    var wait=throttle(); if(wait){ msg(wait,'err'); return; }\n\n    busy=true; $('go').disabled=true; msg('Preparing your image…');\n    try{\n      var blob=await prepare(picked);\n      msg('Sending…');\n      var fd=new FormData();\n      fd.append('image',blob,'submission.jpg'); fd.append('type','file'); fd.append('title','Poster submission');\n      fd.append('description',JSON.stringify({v:1,c:comment,l:link})); fd.append('album',cfg.albumHash);\n      var r=await fetch('https://api.imgur.com/3/image',{method:'POST',headers:{'Authorization':'Client-ID '+cfg.clientId},body:fd});\n      var j=null; try{ j=await r.json(); }catch(x){}\n      if(!r.ok||!j||!j.success){\n        if(r.status===429) throw new Error('Too many uploads right now. Please try again later.');\n        throw new Error('The upload failed'+(j&&j.data&&j.data.error?' ('+(j.data.error.message||j.data.error)+')':'')+'. Please try again.');\n      }\n      remember(); msg('Thanks! Your image was sent for review.','ok');\n      picked=null; var p=$('prev'); p.style.display='none'; p.removeAttribute('src'); $('hint').innerHTML='Drop an image here, paste it, or <a id=\"pick\">choose a file<\/a>';\n      $('comment').value=''; $('link').value=''; $('n').textContent='0'; $('agree').checked=false;\n    }catch(err){ msg(err.message||String(err),'err'); }\n    busy=false; $('go').disabled=false;\n  });\n})();\n<\/script>\n<\/body>\n<\/html>\n";
+  var imgur=null, subs=[], inboxStarted=false, askReject='';
+  try{ imgur=JSON.parse(localStorage.getItem('pu_imgur')||'null'); }catch(e){}
+  function saveImgur(){ try{ if(imgur) localStorage.setItem('pu_imgur',JSON.stringify(imgur)); }catch(e){} }
+  function publicUrl(){ return 'https://'+USER.toLowerCase()+'.github.io/'+REPO+'/submit.html'; }
+  async function imgurApi(path,opt){
+    var o=opt||{}; o.headers=Object.assign({'Authorization':'Client-ID '+imgur.clientId},o.headers||{});
+    var r; try{ r=await fetch('https://api.imgur.com/3'+path,o); }catch(e){ throw new Error('Could not reach Imgur. Check your connection.'); }
+    var j=null; try{ j=await r.json(); }catch(e){}
+    if(!r.ok||!j||j.success===false){
+      var m=j&&j.data&&j.data.error; if(m&&typeof m==='object') m=m.message;
+      throw new Error('Imgur: '+(m||('HTTP '+r.status)));
+    }
+    return j.data;
+  }
+  async function putFile(path,text,msg){
+    var url=api('/contents/'+enc(path)), sha=null;
+    var r=await gh(url+'?ref='+BRANCH); if(r.ok){ var cur=await r.json(); sha=cur.sha; }
+    var body={message:msg,content:btoa(unescape(encodeURIComponent(text))),branch:BRANCH}; if(sha) body.sha=sha;
+    await ghJson(url,{method:'PUT',body:JSON.stringify(body)});
+  }
+  async function inboxInit(){
+    if(inboxStarted) return; inboxStarted=true;
+    $('inbox').classList.remove('hide');
+    if(!imgur||!imgur.albumId){   // maybe set up before, from another device
+      try{ var t=await readText('submit-config.json'); if(t){ var c=JSON.parse(t); if(c&&c.clientId&&c.albumId&&c.albumHash){ imgur={clientId:c.clientId,albumId:c.albumId,albumHash:c.albumHash}; saveImgur(); } } }catch(e){}
+    }
+    if(imgur&&imgur.clientId) $('iclient').value=imgur.clientId;
+    await loadInbox(true);
+    setInterval(function(){ if(!document.hidden&&imgur&&imgur.albumId&&!busy) loadInbox(true); },60000);
+  }
+  function parseSub(im){
+    var d={}; try{ d=JSON.parse(im.description||'{}')||{}; }catch(e){}
+    return {id:im.id,url:im.link,thumb:'https://i.imgur.com/'+im.id+'m.jpg',time:(im.datetime||0)*1000,comment:String(d.c||'').slice(0,500),link:String(d.l||'').trim().slice(0,200)};
+  }
+  async function loadInbox(quiet){
+    if(imgur&&imgur.albumId){
+      try{ var list=await imgurApi('/album/'+imgur.albumId+'/images'); subs=(Array.isArray(list)?list:[]).map(parseSub).sort(function(a,b){ return a.time-b.time; }); }
+      catch(e){ if(!quiet) say(e.message,'err'); }
+    }
+    renderInbox();
+  }
+  function renderInbox(){
+    var box=$('ilist'); box.textContent=''; $('icount').textContent=imgur&&imgur.albumId?String(subs.length):'–';
+    if(!imgur||!imgur.albumId){ box.appendChild(mk('div','empty','Not set up yet. Press SETUP to create the public submission page.')); return; }
+    if(!subs.length){ box.appendChild(mk('div','empty','Nothing waiting. Share '+publicUrl()+' so people can submit.')); return; }
+    subs.forEach(function(sub){
+      var row=mk('div','sub');
+      var im=document.createElement('img'); im.src=sub.thumb; im.alt='Submission'; im.title='Click to open the full picture';
+      im.addEventListener('click',function(){ window.open(sub.url,'_blank','noopener'); });
+      var mid=mk('div','');
+      var c=mk('div','sc'+(sub.comment?'':' def'),sub.comment||'(no comment: will show “Image N”)');
+      var l=mk('div','sl'+(sub.link?'':' none'));
+      if(sub.link&&/^https?:\/\/\S+$/i.test(sub.link)){
+        var host=''; try{ host=new URL(sub.link).hostname; }catch(e){}
+        var a=document.createElement('a'); a.href=sub.link; a.target='_blank'; a.rel='noopener noreferrer'; a.textContent=sub.link;
+        l.appendChild(document.createTextNode('LINK · ')); l.appendChild(a); if(host) l.appendChild(document.createTextNode('  ('+host+')'));
+      } else if(sub.link){ l.textContent='LINK · '+sub.link+' (not a valid web link: will be ignored)'; }
+      else l.textContent='no link';
+      var when=new Date(sub.time); var m=mk('div','sm','SENT '+(isNaN(when)?'':when.toLocaleString()));
+      mid.appendChild(c); mid.appendChild(l); mid.appendChild(m);
+      var sb=mk('div','sb');
+      var ap=mk('button','','APPROVE'); ap.type='button'; ap.addEventListener('click',function(){ approveSub(sub); });
+      var rj=mk('button','ghost',askReject===sub.id?'SURE?':'REJECT'); rj.type='button';
+      rj.addEventListener('click',function(){
+        if(askReject!==sub.id){ askReject=sub.id; renderInbox(); setTimeout(function(){ if(askReject===sub.id){ askReject=''; renderInbox(); } },3500); return; }
+        askReject=''; rejectSub(sub);
+      });
+      sb.appendChild(ap); sb.appendChild(rj);
+      row.appendChild(im); row.appendChild(mid); row.appendChild(sb); box.appendChild(row);
+    });
+  }
+  async function removeFromAlbum(ids){
+    var p=new URLSearchParams(); ids.forEach(function(i){ p.append('ids[]',i); });
+    await imgurApi('/album/'+imgur.albumHash+'/remove_images',{method:'DELETE',body:p});
+  }
+  async function rejectSub(sub){
+    if(busy) return; busy=true;
+    try{ say('Rejecting…'); await removeFromAlbum([sub.id]); subs=subs.filter(function(x){ return x.id!==sub.id; }); say('Rejected.','ok'); }
+    catch(e){ say(e.message||String(e),'err'); }
+    busy=false; renderInbox();
+  }
+  async function approveSub(sub){
+    if(busy) return;
+    if(!tokenEl.value.trim()){ setPanel(true); say('Enter your access token first.','err'); return; }
+    busy=true; saveToken();
+    var published=0;
+    try{
+      say('Downloading the picture from Imgur…'); var res;
+      try{ res=await fetch(sub.url,{mode:'cors'}); }catch(e){ throw new Error('The browser couldn’t download it from Imgur. Open the picture, save it, and add it with “choose files” instead.'); }
+      if(!res.ok) throw new Error('Imgur download failed: HTTP '+res.status);
+      var raw=await res.blob(); if(!/^image\//.test(raw.type)) throw new Error('That isn’t an image.');
+      say('Converting to PNG…'); var blob=await toPng(raw);
+      say('Uploading…'); var b=await ghJson(api('/git/blobs'),{method:'POST',body:JSON.stringify({content:await toBase64(blob),encoding:'base64'})});
+      var fresh=await listImages();
+      if(fresh.length>=50) throw new Error('All 50 slots are used. Delete an image first.');
+      var link=/^https?:\/\/\S+$/i.test(sub.link)?sub.link:''; if(link){ try{ makeQR(link); }catch(e){ link=''; } }
+      var def=!sub.comment||/^image\s*\d+$/i.test(sub.comment);
+      var all=fresh.concat([{n:0,sha:b.sha,comment:def?'':sub.comment,link:link,date:new Date().toISOString()}]);
+      await commitList(all,fresh,'Approved public submission as Image '+all.length);
+      published=all.length; pulse('up');
+      await removeFromAlbum([sub.id]);
+      subs=subs.filter(function(x){ return x.id!==sub.id; });
+      say('Approved: it is now image #'+published+'.','ok');
+    }catch(e){
+      if(published) say('Published as image #'+published+', but it could not be cleared from the inbox ('+(e.message||e)+'). Press REJECT on it to clear it.','err');
+      else say(e.message||String(e),'err');
+    }
+    busy=false; renderInbox(); refresh();
+  }
+  $('irefresh').addEventListener('click',function(){ loadInbox(false); });
+  $('isetupbtn').addEventListener('click',function(){ $('isetup').classList.toggle('hide'); });
+  $('isetupgo').addEventListener('click',async function(){
+    if(busy) return;
+    var cid=$('iclient').value.trim().replace(/\s/g,'');
+    if(!/^[A-Za-z0-9]{6,40}$/.test(cid)){ say('Paste your Imgur Client ID first (letters and numbers only).','err'); return; }
+    if(!tokenEl.value.trim()){ setPanel(true); say('Enter your access token first.','err'); return; }
+    busy=true; saveToken();
+    try{
+      var next={clientId:cid,albumId:imgur&&imgur.albumId,albumHash:imgur&&imgur.albumHash};
+      imgur={clientId:cid,albumId:next.albumId,albumHash:next.albumHash};
+      if(!imgur.albumId||!imgur.albumHash){
+        say('Creating the inbox album on Imgur…');
+        var fd=new FormData(); fd.append('title','Poster submissions'); fd.append('privacy','hidden');
+        var al=await imgurApi('/album',{method:'POST',body:fd});
+        imgur.albumId=al.id; imgur.albumHash=al.deletehash;
+        if(!imgur.albumId||!imgur.albumHash) throw new Error('Imgur did not return an album. Try again.');
+      }
+      saveImgur();
+      say('Publishing the public page…');
+      await putFile('submit-config.json',JSON.stringify({clientId:imgur.clientId,albumId:imgur.albumId,albumHash:imgur.albumHash},null,2)+'\n','Poster submissions: config');
+      await putFile('submit.html',SUBMIT_PAGE,'Poster submissions: public page');
+      var u=$('iurl'); u.textContent='Public page: '+publicUrl()+'  (GitHub Pages needs a minute or two the first time)'; u.classList.remove('hide');
+      say('Done. Share the public page link; submissions will show up here.','ok');
+    }catch(e){ say(e.message||String(e),'err'); }
+    busy=false; loadInbox(true);
+  });
 
   // ---------- drag a row to change the order ----------
   var rowDrag=-1;
