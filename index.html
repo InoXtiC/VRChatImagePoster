@@ -85,6 +85,23 @@
     box-shadow:0 0 22px rgba(92,240,255,.35),inset 0 0 20px rgba(92,240,255,.3),inset 0 0 2px rgba(255,255,255,.6);
     backdrop-filter:saturate(1.5) brightness(1.1);-webkit-backdrop-filter:saturate(1.5) brightness(1.1)}
   @media (max-width:700px){.thead{letter-spacing:.08em;font-size:9px}.trow{grid-template-columns:50px 64px 1fr 56px 80px 50px}.lk canvas{width:40px;height:40px}.dt{font-size:10px}.no{flex-direction:column;gap:6px}.im img{width:44px;height:66px}.im img{width:48px;height:72px}.mbox{flex-direction:column;align-items:center}#mimg{max-width:80vw;max-height:40vh}#holeText{font-size:9px}}
+  #pv{display:none;position:fixed;right:16px;top:110px;width:230px;z-index:60}
+  #pv.show{display:block}
+  @media (min-width:1480px){#pv{display:block}#pvtoggle{display:none}}
+  @media (max-width:1479px){body.modalopen #pv{display:none}}
+  #pvtoggle{position:fixed;left:16px;bottom:16px;z-index:61;padding:10px 14px;font-size:10px}
+  #pv .pvt{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.24em;color:var(--mut);margin-bottom:8px}
+  #pv .pvt b{color:var(--cy);font-weight:600}
+  .pvframe{padding:8px;border:2px solid rgba(92,240,255,.55);border-radius:16px;background:linear-gradient(160deg,#103646,#091a24);box-shadow:0 0 30px rgba(40,200,255,.25),inset 0 0 18px rgba(92,240,255,.15)}
+  .pvimg{border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1.4/2.1}
+  .pvimg img{width:100%;height:100%;object-fit:contain;display:block}
+  .pvbar{display:flex;gap:6px;margin-top:8px;height:58px}
+  .pvi{flex:0 0 34px;width:34px;height:34px;border-radius:50%;background:#fff;color:#000;font:700 18px/34px Georgia,serif;text-align:center;align-self:center}
+  .pvtext{flex:1;min-width:0;background:#111;color:#fff;font-size:11px;line-height:1.25;padding:5px 7px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;white-space:pre-wrap;word-break:break-word}
+  .pvqr{flex:0 0 58px;background:#fff;display:flex;align-items:center;justify-content:center}
+  .pvqr canvas{display:none;width:100%;height:100%;image-rendering:pixelated}
+  .pvno{font-size:10px;font-weight:700;color:#444;text-align:center}
+  #pv .pvfoot{margin-top:8px;font-size:10px;color:var(--mut);letter-spacing:.1em;text-align:center}
 </style>
 </head>
 <body>
@@ -131,6 +148,15 @@
 <input type="hidden" id="url"><input type="file" id="file" accept="image/*" multiple hidden>
 <div id="disc" aria-hidden="true"></div>
 
+<aside id="pv">
+  <div class="pvt"><span>LIVE PREVIEW</span><b id="pvnum"></b></div>
+  <div class="pvframe">
+    <div class="pvimg"><img id="pvimg" alt=""></div>
+    <div class="pvbar"><div class="pvi">i</div><div class="pvtext" id="pvtext"></div><div class="pvqr"><canvas id="pvqr" width="1" height="1"></canvas><span class="pvno" id="pvno">No QR</span></div></div>
+  </div>
+  <div class="pvfoot">HOVER A ROW TO PREVIEW IT · CYCLES EVERY 5 S</div>
+</aside>
+<button id="pvtoggle" class="ghost" type="button">PREVIEW</button>
 <script>
 (function(){
   var $ = function(id){ return document.getElementById(id); };
@@ -369,6 +395,8 @@
       img.draggable=false; row.draggable=true; row.title='Drag to change the position';
       row.addEventListener('dragstart',function(e){ if(busy||modalOpen()){ e.preventDefault(); return; } rowDrag=i; row.classList.add('dragging'); e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('application/x-poster-row',String(i)); });
       row.addEventListener('dragend',endRowDrag);
+      row.addEventListener('mouseenter',function(){ pvHold=true; pvIdx=i; pvShow({url:it.url+'?v='+it.sha,n:it.n,comment:it.comment,link:it.link}); });
+      row.addEventListener('mouseleave',function(){ pvHold=false; });
       im.appendChild(img); im.addEventListener('click',function(){ openModal(it); });
       var cm=mk('div','cm'+(it.comment?'':' def'),it.comment||('Image '+it.n)); cm.addEventListener('click',function(){ openModal(it); });
       var dl=mk('div','dl'), b=mk('button','trash'); b.innerHTML=TRASH; b.setAttribute('aria-label','Delete image '+it.n);
@@ -386,6 +414,7 @@
     firstRender=false;
     var valid={}; rowRefs.forEach(function(r){ valid[r.key]=1; }); Object.keys(selected).forEach(function(k){ if(!valid[k]) delete selected[k]; }); updateBulk();
     $('count').textContent=items.length+' IMAGE'+(items.length===1?'':'S');
+    pvRefresh();
   }
 
   // images added before dates were tracked: use the date of the last commit that touched the file
@@ -421,7 +450,7 @@
 
   // ---------- modal (enlarge + edit comment) ----------
   function modalOpen(){ return !$('modal').classList.contains('hide'); }
-  function openModal(it,toLink){ modalItem=it; $('mimg').src=it.url+'?v='+it.sha; $('mtitle').textContent='IMAGE #'+it.n; $('mtext').value=it.comment||('Image '+it.n); $('mlink').value=it.link||''; updateMqr(); var dd=it.date?new Date(it.date):null; $('mdate').textContent=(dd&&!isNaN(dd))?'Added '+dd.toLocaleString():''; $('modal').classList.remove('hide'); setTimeout(function(){ (toLink?$('mlink'):$('mtext')).focus(); },80); }
+  function openModal(it,toLink){ modalItem=it; $('mimg').src=it.url+'?v='+it.sha; $('mtitle').textContent='IMAGE #'+it.n; $('mtext').value=it.comment||('Image '+it.n); $('mlink').value=it.link||''; updateMqr(); var dd=it.date?new Date(it.date):null; $('mdate').textContent=(dd&&!isNaN(dd))?'Added '+dd.toLocaleString():''; $('modal').classList.remove('hide'); document.body.classList.add('modalopen'); pvModal(); setTimeout(function(){ (toLink?$('mlink'):$('mtext')).focus(); },80); }
   function updateMqr(){
     var v=$('mlink').value.trim(), q=$('mqr'), h=$('mlinkhint'); h.className='hint';
     if(!v){ q.style.display='none'; h.textContent='Leave empty for no QR code.'; return; }
@@ -430,7 +459,7 @@
     catch(e){ q.style.display='none'; h.textContent=e.message; h.className='hint err'; }
   }
   $('mlink').addEventListener('input',updateMqr);
-  function closeModal(){ $('modal').classList.add('hide'); modalItem=null; }
+  function closeModal(){ $('modal').classList.add('hide'); document.body.classList.remove('modalopen'); modalItem=null; pvRefresh(); }
   $('mclose').addEventListener('click',closeModal);
   $('modal').addEventListener('click',function(e){ if(e.target===this) closeModal(); });
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&modalOpen()) closeModal(); });
@@ -523,6 +552,26 @@
     }catch(e){ refs.forEach(function(r){ r.row.classList.remove('dissolve'); }); say(e.message||String(e),'err'); if(sp) sp.fail=true; }
     busy=false; refresh();
   }
+
+  // ---------- live preview: how the poster looks in the world ----------
+  var pvIdx=0, pvHold=false, PV_MS=5000;
+  function pvShow(o){
+    var img=$('pvimg'), key=o.url; if(img.dataset.k!==key){ img.dataset.k=key; img.src=o.url; }
+    $('pvnum').textContent='IMAGE '+o.n+(items.length?' / '+items.length:'');
+    var c=(o.comment||'').trim(); if(!c||/^image\s*\d+$/i.test(c)) c='Image '+o.n;
+    $('pvtext').textContent=c;
+    var cv=$('pvqr'), no=$('pvno'), link=(o.link||'').trim(), ok=false;
+    if(link&&/^https?:\/\/\S+$/i.test(link)){
+      try{ var q=qrCanvas(link); cv.width=q.width; cv.height=q.height; cv.getContext('2d').drawImage(q,0,0); ok=true; }catch(e){}
+    }
+    cv.style.display=ok?'block':'none'; no.style.display=ok?'none':'block';
+  }
+  function pvEmpty(){ $('pvimg').removeAttribute('src'); $('pvimg').dataset.k=''; $('pvnum').textContent=''; $('pvtext').textContent='No images yet'; $('pvqr').style.display='none'; $('pvno').style.display='block'; }
+  function pvRefresh(){ if(!items.length){ pvEmpty(); return; } if(pvIdx>=items.length) pvIdx=0; var it=items[pvIdx]; pvShow({url:it.url+'?v='+it.sha,n:it.n,comment:it.comment,link:it.link}); }
+  function pvModal(){ if(!modalItem) return; pvShow({url:modalItem.url+'?v='+modalItem.sha,n:modalItem.n,comment:$('mtext').value,link:$('mlink').value}); }
+  setInterval(function(){ if(pvHold||modalOpen()||items.length<2) return; pvIdx=(pvIdx+1)%items.length; pvRefresh(); },PV_MS);
+  $('mtext').addEventListener('input',pvModal); $('mlink').addEventListener('input',pvModal);
+  $('pvtoggle').addEventListener('click',function(){ $('pv').classList.toggle('show'); });
 
   // ---------- drag a row to change the order ----------
   var rowDrag=-1;
