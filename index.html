@@ -15,7 +15,7 @@
   .dot{width:8px;height:8px;border-radius:50%;background:var(--cy);box-shadow:0 0 10px var(--cy);animation:blink 1.8s infinite}
   @keyframes blink{50%{opacity:.25}}
   #count{margin-top:4px;color:var(--mut);letter-spacing:.2em;font-size:10px}
-  #holeText{position:absolute;left:50%;transform:translateX(-50%);z-index:2;text-align:center;letter-spacing:.2em;line-height:1.7;color:var(--ink);text-shadow:0 0 12px rgba(92,240,255,.85);pointer-events:none;white-space:nowrap}
+  #holeText{position:absolute;left:50%;transform:translateX(-50%);z-index:3;text-align:center;letter-spacing:.2em;line-height:1.7;color:var(--ink);text-shadow:0 0 12px rgba(92,240,255,.85);pointer-events:none;white-space:nowrap}
   #holeText a{pointer-events:auto;color:var(--cy);letter-spacing:.12em;text-decoration:underline}
   #wrap{position:relative;z-index:2;max-width:1000px;margin:0 auto;padding:0 20px 140px}
   #status{min-height:24px;text-align:center;margin:0 0 12px;font-size:13px;opacity:0;transition:opacity 1.4s;white-space:pre-wrap;word-break:break-word;color:var(--mut)}
@@ -345,6 +345,7 @@
     if(out.hasCount) out.countTxt=((await readText(FOLDER+'/count.txt'))||'').trim();
     if(out.hasComments){ var lines=((await readText(FOLDER+'/comments.txt'))||'').split('\n'); out.forEach(function(it){ it.comment=(lines[it.n-1]||'').replace(/\\n/g,'\n'); }); }
     if(out.hasLinks){ var ll=((await readText(FOLDER+'/links.txt'))||'').split('\n'); out.forEach(function(it){ it.link=(ll[it.n-1]||'').trim(); }); }
+    if(out.hasPoster){ var pl=((await readText(FOLDER+'/poster.txt'))||'').split('\n').slice(1); out.posterOld=out.length>0&&(pl.length<out.length||pl.some(function(l,k){ return k<out.length&&l.split('\t').length<3; })); }
     if(out.hasDates){ var dl=((await readText(FOLDER+'/dates.txt'))||'').split('\n'); out.forEach(function(it){ it.date=(dl[it.n-1]||'').trim(); }); }
     return out;
   }
@@ -357,7 +358,7 @@
     entries.push({path:FOLDER+'/count.txt',mode:'100644',type:'blob',content:String(m)});
     entries.push({path:FOLDER+'/comments.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return (it.comment||'').replace(/\r?\n/g,'\\n'); }).join('\n')});
     entries.push({path:FOLDER+'/dates.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return it.date||''; }).join('\n')});
-    entries.push({path:FOLDER+'/poster.txt',mode:'100644',type:'blob',content:m+'\n'+finalItems.map(function(it){ return (it.comment||'').replace(/\r?\n/g,'\\n').replace(/\t/g,' ')+'\t'+(it.link||'').replace(/\s/g,''); }).join('\n')});
+    entries.push({path:FOLDER+'/poster.txt',mode:'100644',type:'blob',content:m+'\n'+finalItems.map(function(it){ return (it.comment||'').replace(/\r?\n/g,'\\n').replace(/\t/g,' ')+'\t'+(it.link||'').replace(/\s/g,'')+'\t'+String(it.sha||'').slice(0,8); }).join('\n')});
     entries.push({path:FOLDER+'/links.txt',mode:'100644',type:'blob',content:finalItems.map(function(it){ return (it.link||'').replace(/\s/g,''); }).join('\n')});
     if(finalItems.some(function(it){ return it.link; })){
       var qb=await ghJson(api('/git/blobs'),{method:'POST',body:JSON.stringify({content:await toBase64(await atlasBlob(finalItems)),encoding:'base64'})});
@@ -435,7 +436,7 @@
       items=list; render();
       var miss=list.filter(function(it){ return !it.date; });
       if(miss.length&&!busy){ await backfillDates(miss); render(); }
-      var bad=list.some(function(it,i){ return it.n!==i+1; })||list.countTxt!==String(list.length)||!list.hasComments||!list.hasDates||!list.hasLinks||!list.hasPoster||(list.some(function(it){ return it.link; })&&!list.hasQr)||list.some(function(it){ return !it.date; });
+      var bad=list.some(function(it,i){ return it.n!==i+1; })||list.countTxt!==String(list.length)||!list.hasComments||!list.hasDates||!list.hasLinks||!list.hasPoster||list.posterOld||(list.some(function(it){ return it.link; })&&!list.hasQr)||list.some(function(it){ return !it.date; });
       if(bad&&!busy&&Date.now()>fixBlock){
         busy=true;
         try{ await commitList(list,list,'Renumber and update count'); items=await listImages(); render(); }
