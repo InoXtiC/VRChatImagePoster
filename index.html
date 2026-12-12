@@ -16,7 +16,8 @@
   @keyframes blink{50%{opacity:.25}}
   #count{margin-top:4px;color:var(--mut);letter-spacing:.2em;font-size:10px}
   #holeText{position:absolute;left:50%;transform:translateX(-50%);z-index:3;text-align:center;letter-spacing:.2em;line-height:1.7;color:var(--ink);text-shadow:0 0 12px rgba(92,240,255,.85);pointer-events:none;white-space:nowrap}
-  #holeText a{pointer-events:auto;color:var(--cy);letter-spacing:.12em;text-decoration:underline}
+  #holeText a{pointer-events:auto;color:var(--cy);letter-spacing:.12em;text-decoration:underline;display:inline-block;padding:10px 16px;margin:-4px -16px}
+  @media (pointer:coarse){#holeText .kb{display:none}#holeText a{font-size:15px;letter-spacing:.14em;text-decoration:none;padding:14px 22px;margin:0;border:1px solid rgba(92,240,255,.7);border-radius:6px;background:rgba(92,240,255,.16);-webkit-tap-highlight-color:transparent}}
   #wrap{position:relative;z-index:2;max-width:1000px;margin:0 auto;padding:0 20px 140px}
   #status{min-height:24px;text-align:center;margin:0 0 12px;font-size:13px;opacity:0;transition:opacity 1.4s;white-space:pre-wrap;word-break:break-word;color:var(--mut)}
   #status.show{opacity:1;transition:opacity .25s} #status.ok{color:var(--ok);text-shadow:0 0 12px rgba(109,255,176,.5)} #status.err{color:var(--err)}
@@ -107,7 +108,7 @@
 <body>
 <canvas id="space"></canvas>
 <div id="bar"><div class="brand"><span class="dot"></span>POSTER UPLOADER</div><div id="count">AWAITING TOKEN</div></div>
-<div id="holeText">CTRL + V ANYWHERE TO UPLOAD<br>INCLUDE VALID LINKS<br><a href="#" id="pick">or choose files</a></div>
+<div id="holeText"><span class="kb">CTRL + V ANYWHERE TO UPLOAD<br>INCLUDE VALID LINKS<br></span><a href="#" id="pick">or choose files</a></div>
 
 <main id="wrap">
   <div id="status" role="status"></div>
@@ -486,6 +487,7 @@
   });
 
   // ---------- upload / delete ----------
+  if(window.matchMedia&&matchMedia('(pointer:coarse)').matches) $('pick').textContent='TAP TO CHOOSE PHOTOS';
   $('pick').addEventListener('click',function(e){ e.preventDefault(); $('file').click(); });
   $('file').addEventListener('change',function(){ if(this.files.length) enqueueFiles(this.files,null,null); this.value=''; });
 
